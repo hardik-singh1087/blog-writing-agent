@@ -4,9 +4,9 @@ langchain-openai
 langchain-community
 langchain-google-genai
 google-genai
-tavily-python
 streamlit
 python-dotenv
 pydantic
 ddgs
 requests
+langchain-tavily

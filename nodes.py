@@ -3,6 +3,9 @@ from pathlib import Path
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_community.tools import DuckDuckGoSearchResults
 from langgraph.types import Send
+from ddgs import DDGS
+from langchain_tavily import TavilySearch
+
 
 from config import llm
 from prompts import (
@@ -49,23 +52,27 @@ def route_next(state: State) -> str:
     return "research" if state["needs_research"] else "orchestrator"
 
 
+
+
 def research_node(state: State) -> dict:
-    search_tool = DuckDuckGoSearchResults(
+    search_tool = TavilySearch(
         max_results=5,
-        output_format="list",
-        backend="duckduckgo",
+        topic="general",
+        search_depth="basic",
     )
     raw_results = []
 
     for q in state.get("queries", []):
         try:
-            res = search_tool.invoke(q)
-            if isinstance(res, list):
-                raw_results.extend(res)
-            else:
-                raw_results.append(res)
+            res = search_tool.invoke({"query": q})
+            results = res.get("results", []) if isinstance(res, dict) else []
+            print(f"   🔎 '{q}' -> {len(results)} result(s)")
+            raw_results.extend(results)
         except Exception as e:
-            print(f"DuckDuckGo search failed for '{q}': {e}")
+            print(f"   ⚠️ Tavily search failed for '{q}': {e}")
+
+    if not raw_results:
+        return {"evidence": []}
 
     synthesizer = llm.with_structured_output(EvidencePack)
     pack = synthesizer.invoke([
@@ -73,6 +80,8 @@ def research_node(state: State) -> dict:
         HumanMessage(content=f"Raw search results:\n{raw_results}")
     ])
     return {"evidence": pack.items}
+
+
 
 
 
