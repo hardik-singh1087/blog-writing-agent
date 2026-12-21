@@ -46,6 +46,17 @@ class EvidencePack(BaseModel):
     items: List[EvidenceItem] = Field(default_factory=list)
 
 
+class ImageSpec(BaseModel):
+    placeholder: str = Field(..., description="Exact placeholder text placed in markdown, e.g. [[IMAGE_1]].")
+    filename: str = Field(..., description="Clean snake_case filename ending in .png, e.g. architecture_flow.png")
+    prompt: str = Field(..., description="Detailed visual prompt for generating a clean technical diagram.")
+
+
+class GlobalImagePlan(BaseModel):
+    md_with_placeholders: str
+    images: List[ImageSpec] = Field(default_factory=list)
+
+
 class State(TypedDict):
     topic: str
     mode: str
@@ -54,4 +65,7 @@ class State(TypedDict):
     evidence: List[EvidenceItem]
     plan: Optional[Plan]
     sections: Annotated[List[str], operator.add]
+    merged_md: str
+    md_with_placeholders: str
+    image_specs: List[ImageSpec]
     final: str

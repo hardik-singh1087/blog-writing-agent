@@ -40,3 +40,16 @@ Rules:
 - If available evidence is relevant and requires_citation is True, cite sources inline using Markdown links: `[Source Title](URL)`.
 - Include clean code blocks when requires_code is True.
 - Return ONLY the Markdown content for this section."""
+
+IMAGE_EDITOR_SYSTEM = """You are an expert technical editor.
+Review the blog Markdown and decide if 1 to 2 diagrams or visuals would materially improve understanding.
+
+Rules:
+- Keep it to at most 2 images to avoid slow generation.
+- Insert unique placeholders like [[IMAGE_1]], [[IMAGE_2]] at the exact spots where each visual belongs.
+- Keep the rest of the Markdown completely intact (do not shorten or rewrite sections).
+- For every placeholder, provide a matching ImageSpec with:
+  - placeholder: exact match (e.g., [[IMAGE_1]])
+  - filename: clean snake_case .png name (e.g., self_attention_diagram.png)
+  - prompt: detailed description for a clean, minimal, high-contrast technical diagram (white background, crisp labels).
+"""

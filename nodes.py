@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_community.tools import DuckDuckGoSearchResults
@@ -9,15 +10,17 @@ from prompts import (
     RESEARCH_SYSTEM,
     ORCHESTRATOR_SYSTEM,
     WORKER_SYSTEM,
+    IMAGE_EDITOR_SYSTEM,
 )
 from schemas import (
     Plan,
     Task,
     RouterDecision,
     EvidencePack,
+    GlobalImagePlan,
     State,
 )
-
+from image_utils import generate_image_bytes
 
 def _extract_text(content) -> str:
     """Normalize LLM response.content (str or list of blocks) into a plain string."""
@@ -47,7 +50,11 @@ def route_next(state: State) -> str:
 
 
 def research_node(state: State) -> dict:
-    search_tool = DuckDuckGoSearchResults(max_results=5, output_format="list")
+    search_tool = DuckDuckGoSearchResults(
+        max_results=5,
+        output_format="list",
+        backend="duckduckgo",
+    )
     raw_results = []
 
     for q in state.get("queries", []):
@@ -66,6 +73,7 @@ def research_node(state: State) -> dict:
         HumanMessage(content=f"Raw search results:\n{raw_results}")
     ])
     return {"evidence": pack.items}
+
 
 
 def orchestrator_node(state: State) -> dict:
@@ -124,12 +132,54 @@ def worker_node(payload: dict) -> dict:
     return {"sections": [_extract_text(response.content)]}
 
 
-def reducer_node(state: State) -> dict:
+
+def merge_content_node(state: State) -> dict:
     title = state["plan"].blog_title
     body = "\n\n".join(state["sections"])
-    final_md = f"# {title}\n\n{body}"
+    return {"merged_md": f"# {title}\n\n{body}"}
 
-    output_path = Path(f"generated_blogs/{title.replace('/', '-')}.md")
+
+def decide_images_node(state: State) -> dict:
+    editor = llm.with_structured_output(GlobalImagePlan)
+    img_plan = editor.invoke([
+        SystemMessage(content=IMAGE_EDITOR_SYSTEM),
+        HumanMessage(content=state["merged_md"]),
+    ])
+    return {
+        "md_with_placeholders": img_plan.md_with_placeholders,
+        "image_specs": img_plan.images,
+    }
+
+
+def generate_and_place_images_node(state: State) -> dict:
+    final_md = state["md_with_placeholders"]
+    img_dir = Path("generated_blogs/images")
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    specs = state.get("image_specs", [])
+    for idx, spec in enumerate(specs):
+        if idx > 0:
+            # Pollinations free classic endpoint allows 1 image per 45 seconds per IP
+            print("Waiting 46s for Pollinations rate limit before next image...")
+            time.sleep(46)
+
+        img_path = img_dir / spec.filename
+        try:
+            print(f"Generating {spec.filename} via Pollinations.ai...")
+            img_bytes = generate_image_bytes(spec.prompt)
+            img_path.write_bytes(img_bytes)
+            final_md = final_md.replace(
+                spec.placeholder,
+                f"![{spec.filename}](images/{spec.filename})",
+            )
+            print(f"Saved image: {img_path}")
+        except Exception as e:
+            print(f"Image generation failed for {spec.filename}: {e}")
+            final_md = final_md.replace(spec.placeholder, "")
+
+    title = state["plan"].blog_title.replace("/", "-")
+    output_path = Path(f"generated_blogs/{title}.md")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(final_md, encoding="utf-8")
     return {"final": final_md}
+
