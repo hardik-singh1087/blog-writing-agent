@@ -156,25 +156,19 @@ def generate_and_place_images_node(state: State) -> dict:
     img_dir = Path("generated_blogs/images")
     img_dir.mkdir(parents=True, exist_ok=True)
 
-    specs = state.get("image_specs", [])
-    for idx, spec in enumerate(specs):
-        if idx > 0:
-            # Pollinations free classic endpoint allows 1 image per 45 seconds per IP
-            print("Waiting 46s for Pollinations rate limit before next image...")
-            time.sleep(46)
-
-        img_path = img_dir / spec.filename
+    for spec in state.get("image_specs", []):
+        img_path = img_dir / Path(spec.filename).name
         try:
-            print(f"Generating {spec.filename} via Pollinations.ai...")
+            print(f"Generating {img_path.name} via Cloudflare Workers AI...")
             img_bytes = generate_image_bytes(spec.prompt)
             img_path.write_bytes(img_bytes)
             final_md = final_md.replace(
                 spec.placeholder,
-                f"![{spec.filename}](images/{spec.filename})",
+                f"![{img_path.name}](images/{img_path.name})",
             )
             print(f"Saved image: {img_path}")
         except Exception as e:
-            print(f"Image generation failed for {spec.filename}: {e}")
+            print(f"Image generation failed for {img_path.name}: {e}")
             final_md = final_md.replace(spec.placeholder, "")
 
     title = state["plan"].blog_title.replace("/", "-")
@@ -182,4 +176,3 @@ def generate_and_place_images_node(state: State) -> dict:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(final_md, encoding="utf-8")
     return {"final": final_md}
-
