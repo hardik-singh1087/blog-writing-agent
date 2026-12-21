@@ -3,18 +3,27 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from langgraph.types import Send
 
 from config import llm
+from prompts import ORCHESTRATOR_SYSTEM, WORKER_SYSTEM
 from schemas import Plan, Task, State
+
+
+def _extract_text(content) -> str:
+    """Normalize LLM response.content (str or list of blocks) into a plain string."""
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "") if isinstance(block, dict) else str(block)
+            for block in content
+        )
+    return str(content)
 
 
 def orchestrator_node(state: State) -> dict:
     planner = llm.with_structured_output(Plan)
     plan = planner.invoke([
-        SystemMessage(content="Create a blog plan with 5 to 7 sections on the following topic."),
+        SystemMessage(content=ORCHESTRATOR_SYSTEM),
         HumanMessage(content=f"Topic: {state['topic']}")
     ])
     return {"plan": plan}
-
-
 
 
 def fanout(state: State):
@@ -31,27 +40,23 @@ def fanout(state: State):
 def worker_node(payload: dict) -> dict:
     task: Task = payload["task"]
     plan: Plan = payload["plan"]
+    bullets_text = "\n".join(f"- {b}" for b in task.bullets)
 
     response = llm.invoke([
-        SystemMessage(content="Write one clean Markdown section. Return ONLY the section content."),
+        SystemMessage(content=WORKER_SYSTEM),
         HumanMessage(content=(
             f"Blog Title: {plan.blog_title}\n"
             f"Topic: {payload['topic']}\n"
+            f"Audience: {plan.audience}\n"
+            f"Tone: {plan.tone}\n\n"
             f"Section Title: {task.title}\n"
-            f"Description: {task.brief}"
+            f"Section Type: {task.section_type}\n"
+            f"Goal: {task.goal}\n"
+            f"Target Words: {task.target_words}\n"
+            f"Bullets to Cover:\n{bullets_text}"
         ))
     ])
-
-    if isinstance(response.content, list):
-        section_text = "".join(
-            block.get("text", "") if isinstance(block, dict) else str(block)
-            for block in response.content
-        )
-    else:
-        section_text = str(response.content)
-
-    return {"sections": [section_text]}
-
+    return {"sections": [_extract_text(response.content)]}
 
 
 def reducer_node(state: State) -> dict:
@@ -59,5 +64,8 @@ def reducer_node(state: State) -> dict:
     body = "\n\n".join(state["sections"])
     final_md = f"# {title}\n\n{body}"
 
-    Path("stage1_blog.md").write_text(final_md, encoding="utf-8")
+    output_path = Path(f"generated_blogs/{title}.md")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(final_md, encoding="utf-8")
+
     return {"final": final_md}
