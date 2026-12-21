@@ -16,6 +16,9 @@ class Task(BaseModel):
     )
     target_words: int = Field(default=250, description="Target word count for this section.")
     section_type: Literal["intro", "core", "examples", "checklist", "conclusion"] = "core"
+    requires_research: bool = False
+    requires_citation: bool = False
+    requires_code: bool = False
 
 
 class Plan(BaseModel):
@@ -25,8 +28,30 @@ class Plan(BaseModel):
     tasks: List[Task]
 
 
+class RouterDecision(BaseModel):
+    needs_research: bool
+    mode: Literal["closed_book", "hybrid", "open_book"]
+    queries: List[str] = Field(default_factory=list)
+
+
+class EvidenceItem(BaseModel):
+    title: str
+    url: str
+    published_at: Optional[str] = None
+    snippet: str
+    source: Optional[str] = None
+
+
+class EvidencePack(BaseModel):
+    items: List[EvidenceItem] = Field(default_factory=list)
+
+
 class State(TypedDict):
     topic: str
+    mode: str
+    needs_research: bool
+    queries: List[str]
+    evidence: List[EvidenceItem]
     plan: Optional[Plan]
     sections: Annotated[List[str], operator.add]
     final: str

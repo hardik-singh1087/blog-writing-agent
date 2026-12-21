@@ -1,10 +1,22 @@
 from pathlib import Path
 from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_community.tools import DuckDuckGoSearchResults
 from langgraph.types import Send
 
 from config import llm
-from prompts import ORCHESTRATOR_SYSTEM, WORKER_SYSTEM
-from schemas import Plan, Task, State
+from prompts import (
+    ROUTER_SYSTEM,
+    RESEARCH_SYSTEM,
+    ORCHESTRATOR_SYSTEM,
+    WORKER_SYSTEM,
+)
+from schemas import (
+    Plan,
+    Task,
+    RouterDecision,
+    EvidencePack,
+    State,
+)
 
 
 def _extract_text(content) -> str:
@@ -17,11 +29,55 @@ def _extract_text(content) -> str:
     return str(content)
 
 
+def router_node(state: State) -> dict:
+    router = llm.with_structured_output(RouterDecision)
+    decision = router.invoke([
+        SystemMessage(content=ROUTER_SYSTEM),
+        HumanMessage(content=f"Topic: {state['topic']}")
+    ])
+    return {
+        "needs_research": decision.needs_research,
+        "mode": decision.mode,
+        "queries": decision.queries,
+    }
+
+
+def route_next(state: State) -> str:
+    return "research" if state["needs_research"] else "orchestrator"
+
+
+def research_node(state: State) -> dict:
+    search_tool = DuckDuckGoSearchResults(max_results=5, output_format="list")
+    raw_results = []
+
+    for q in state.get("queries", []):
+        try:
+            res = search_tool.invoke(q)
+            if isinstance(res, list):
+                raw_results.extend(res)
+            else:
+                raw_results.append(res)
+        except Exception as e:
+            print(f"DuckDuckGo search failed for '{q}': {e}")
+
+    synthesizer = llm.with_structured_output(EvidencePack)
+    pack = synthesizer.invoke([
+        SystemMessage(content=RESEARCH_SYSTEM),
+        HumanMessage(content=f"Raw search results:\n{raw_results}")
+    ])
+    return {"evidence": pack.items}
+
+
 def orchestrator_node(state: State) -> dict:
     planner = llm.with_structured_output(Plan)
+    evidence_text = "\n".join(
+        f"- {item.title} ({item.url}): {item.snippet}"
+        for item in state.get("evidence", [])
+    ) or "None (closed-book topic)"
+
     plan = planner.invoke([
         SystemMessage(content=ORCHESTRATOR_SYSTEM),
-        HumanMessage(content=f"Topic: {state['topic']}")
+        HumanMessage(content=f"Topic: {state['topic']}\n\nEvidence:\n{evidence_text}")
     ])
     return {"plan": plan}
 
@@ -31,7 +87,8 @@ def fanout(state: State):
         Send("worker", {
             "task": task,
             "topic": state["topic"],
-            "plan": state["plan"]
+            "plan": state["plan"],
+            "evidence": state.get("evidence", []),
         })
         for task in state["plan"].tasks
     ]
@@ -40,7 +97,13 @@ def fanout(state: State):
 def worker_node(payload: dict) -> dict:
     task: Task = payload["task"]
     plan: Plan = payload["plan"]
+    evidence = payload.get("evidence", [])
+
     bullets_text = "\n".join(f"- {b}" for b in task.bullets)
+    evidence_text = "\n".join(
+        f"- [{item.title}]({item.url}): {item.snippet}"
+        for item in evidence
+    ) or "No external evidence."
 
     response = llm.invoke([
         SystemMessage(content=WORKER_SYSTEM),
@@ -53,7 +116,9 @@ def worker_node(payload: dict) -> dict:
             f"Section Type: {task.section_type}\n"
             f"Goal: {task.goal}\n"
             f"Target Words: {task.target_words}\n"
-            f"Bullets to Cover:\n{bullets_text}"
+            f"Requires Code: {task.requires_code} | Requires Citation: {task.requires_citation}\n"
+            f"Bullets to Cover:\n{bullets_text}\n\n"
+            f"Available Evidence:\n{evidence_text}"
         ))
     ])
     return {"sections": [_extract_text(response.content)]}
@@ -64,8 +129,7 @@ def reducer_node(state: State) -> dict:
     body = "\n\n".join(state["sections"])
     final_md = f"# {title}\n\n{body}"
 
-    output_path = Path(f"generated_blogs/{title}.md")
+    output_path = Path(f"generated_blogs/{title.replace('/', '-')}.md")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(final_md, encoding="utf-8")
-
     return {"final": final_md}
